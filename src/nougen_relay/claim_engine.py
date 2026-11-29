@@ -241,16 +241,25 @@ def schedule_best_leg(
         try:
             from . import quota_governor as qg
             governor = qg.QuotaGovernor(qg.load_thresholds_from_env())
+        except Exception:
+            governor = None  # Degrade gracefully if governor unavailable
+        if governor is not None:
             gated = []
             for leg, score_info in candidates:
-                allowed, reason, decision = governor.gate_claim(leg, quota_snapshot)
+                # Gate each leg on its own: one leg that crashes the gate
+                # (e.g. a non-string provider) must not let every other leg
+                # through ungated. A leg we cannot gate is not claimable.
+                try:
+                    allowed, reason, decision = governor.gate_claim(leg, quota_snapshot)
+                except Exception as exc:
+                    score_info["quota_decision"] = "gate_error"
+                    score_info["quota_reason"] = f"quota gate failed: {type(exc).__name__}"
+                    continue
                 score_info["quota_decision"] = decision.value
                 score_info["quota_reason"] = reason
                 if allowed:
                     gated.append((leg, score_info))
             candidates = gated
-        except Exception:
-            pass  # Degrade gracefully if governor unavailable
 
     if not candidates:
         return None
