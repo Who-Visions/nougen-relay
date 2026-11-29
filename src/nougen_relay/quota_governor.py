@@ -541,17 +541,53 @@ def load_snapshot_from_env() -> QuotaSnapshot:
     )
 
 
+_BURN_INT_FIELDS = ("tokens_in", "tokens_out", "cache_reads", "artifacts_verified")
+_BURN_FLOAT_FIELDS = ("cost_usd", "duration_seconds")
+_BURN_STR_FIELDS = ("leg_id", "claim_id", "provider", "timestamp")
+
+
+def _burn_record_from(rec: Any) -> Optional[BurnRecord]:
+    """Build a BurnRecord from one stored row, or None if the row is unusable.
+
+    Unknown keys (written by a newer node) are ignored, and numeric fields must
+    be real numbers so velocity()/cost_per_leg() cannot hit a str + int later.
+    """
+    if not isinstance(rec, dict):
+        return None
+    kwargs: Dict[str, Any] = {}
+    for name in _BURN_STR_FIELDS:
+        value = rec.get(name)
+        if not isinstance(value, str):
+            return None
+        kwargs[name] = value
+    for name in _BURN_INT_FIELDS + _BURN_FLOAT_FIELDS:
+        value = rec.get(name)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        kwargs[name] = value
+    return BurnRecord(**kwargs)
+
+
 def load_ledger_from_file(path: _Path) -> BurnLedger:
-    """Load a burn ledger from a JSON file."""
+    """Load a burn ledger from a JSON file.
+
+    One unreadable record is skipped on its own; it must not empty the whole
+    ledger (that would reset burn velocity to zero and under-report spend).
+    """
     ledger = BurnLedger()
     if not path.is_file():
         return ledger
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        for rec in data.get("records", []):
-            ledger.record(BurnRecord(**rec))
     except Exception:
-        pass
+        return ledger
+    records = data.get("records") if isinstance(data, dict) else None
+    if not isinstance(records, list):
+        return ledger
+    for rec in records:
+        burn = _burn_record_from(rec)
+        if burn is not None:
+            ledger.record(burn)
     return ledger
 
 
