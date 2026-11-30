@@ -42,6 +42,17 @@ mcp = FastMCP("NouGenRelay")
 TIMEOUT = 120
 
 
+def _opt(name: str, value: str) -> str:
+    """Bind a value to its option as one `--name=value` token.
+
+    Agents pass free text. As a separate token, a one-word value that starts
+    with `-` (a goal of "--force", a scope of "-x") reads to argparse as
+    another option, and the CLI exits 2 with "expected one argument". The
+    `=` form is never re-read as an option.
+    """
+    return f"--{name}={value}"
+
+
 def _run(args: list[str], repo: Optional[str] = None) -> str:
     """Invoke the relay CLI and return its output verbatim.
 
@@ -101,14 +112,14 @@ def relay_claim_take(scope: str, goal: str, repo: Optional[str] = None) -> str:
     point. When refused, read their claim and either stand down or pick
     different work; do not override it without deciding to.
     """
-    return _run(["claim", "take", "-s", scope, "-g", goal], repo)
+    return _run(["claim", "take", _opt("scope", scope), _opt("goal", goal)], repo)
 
 
 @mcp.tool()
 def relay_claim_release(scope: str, repo: Optional[str] = None) -> str:
     """Release a claim when the work is done, so the scope frees up before its
     expiry."""
-    return _run(["claim", "release", "-s", scope], repo)
+    return _run(["claim", "release", _opt("scope", scope)], repo)
 
 
 @mcp.tool()
@@ -122,9 +133,9 @@ def relay_create(goal: str, message: str, repo: Optional[str] = None,
     The record is written locally; commit and push `.handoffs` so the other
     machines can read it.
     """
-    args = ["create", "-g", goal, "-m", message]
+    args = ["create", _opt("goal", goal), _opt("message", message)]
     if parent_leg_id:
-        args += ["--parent", parent_leg_id]
+        args.append(_opt("parent", parent_leg_id))
     return _run(args, repo)
 
 
@@ -137,9 +148,9 @@ def relay_summarize(parent_leg_id: str, summary: str, goal: str = "",
     Use when giving up on a line of work — the summary carries what the branch
     learned, instead of the leg silently going stale.
     """
-    args = ["summarize", "--id", parent_leg_id, "-m", summary]
+    args = ["summarize", _opt("id", parent_leg_id), _opt("message", summary)]
     if goal:
-        args += ["-g", goal]
+        args.append(_opt("goal", goal))
     return _run(args, repo)
 
 
@@ -148,7 +159,7 @@ def relay_ack(leg_id: str, message: str, repo: Optional[str] = None) -> str:
     """Take the baton on an open leg — claim responsibility for continuing it.
     A leg stays `open` until someone acks, so an unacked leg is visibly
     dropped rather than silently."""
-    return _run(["relay", "ack", "--id", leg_id, "-m", message], repo)
+    return _run(["relay", "ack", _opt("id", leg_id), _opt("message", message)], repo)
 
 
 @mcp.tool()
