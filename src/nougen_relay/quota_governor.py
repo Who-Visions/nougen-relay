@@ -134,6 +134,23 @@ class QuotaSnapshot:
         return self.provider in ("local", "ollama", "gemma")
 
 
+def _stamp_epoch(stamp: str) -> float:
+    """Epoch seconds for a burn-record ISO stamp, read as UTC when it has no offset.
+
+    A naive datetime's .timestamp() assumes the host's local zone, so an
+    offset-less UTC stamp (gorelay, other nodes) landed hours off the 24 h
+    window on any non-UTC node. A trailing "Z" is rewritten for Python 3.10,
+    whose fromisoformat rejects it.
+    """
+    text = stamp.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    dt = datetime.fromisoformat(text)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
 @dataclass
 class BurnRecord:
     """One leg\'s token consumption."""
@@ -165,7 +182,7 @@ class BurnLedger:
         out = []
         for r in self.records:
             try:
-                ts = datetime.fromisoformat(r.timestamp).timestamp()
+                ts = _stamp_epoch(r.timestamp)
                 if ts >= cutoff:
                     out.append(r)
             except Exception:
