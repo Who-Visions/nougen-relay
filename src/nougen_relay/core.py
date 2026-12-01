@@ -38,6 +38,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import socket
 import shutil
 import subprocess
@@ -379,6 +380,37 @@ def _slug(text: str) -> str:
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+_FRACTION_RE = re.compile(r"(\.\d+)")
+
+
+def _parse_utc(stamp: Any) -> Optional[datetime]:
+    """Parse a stored ISO-8601 stamp as an aware UTC datetime, or None.
+
+    Records come from Python (`+00:00`) and gorelay (RFC3339Nano: `Z`, 1-9
+    fractional digits). Python 3.10's fromisoformat rejects both `Z` and
+    fraction widths other than 3/6, and every version returns a naive datetime
+    for a stamp with no offset, which cannot be subtracted from `_now()`.
+    gorelay reads an offset-less stamp as UTC; do the same so both readers
+    agree on a lease's age instead of Python treating it as ageless (active
+    forever)."""
+    if not isinstance(stamp, str) or not stamp.strip():
+        return None
+    s = stamp.strip()
+    if s[-1:] in ("Z", "z"):
+        s = s[:-1] + "+00:00"
+    m = _FRACTION_RE.search(s)
+    if m:
+        digits = m.group(1)[1:]
+        s = s[:m.start()] + "." + (digits + "000000")[:6] + s[m.end():]
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 def unique_record_name(directory: Path, stamp: datetime, machine: str, agent: str) -> str:
@@ -775,7 +807,7 @@ def _scopes_overlap(a: str, b: str) -> list:
 def _claim_age_hours(rec: dict) -> Optional[float]:
     stamp = rec.get("created_utc") or ""
     try:
-        return (_now() - datetime.fromisoformat(stamp)).total_seconds() / 3600.0
+        return (_now() - _parse_utc(stamp)).total_seconds() / 3600.0
     except Exception:
         return None
 
@@ -1074,7 +1106,7 @@ def _lease_age_minutes(lease_rec: dict) -> Optional[float]:
     wins, then the acquire stamp, then the leg's creation stamp."""
     stamp = lease_rec.get("heartbeat_utc") or lease_rec.get("leased_utc") or lease_rec.get("created_utc") or ""
     try:
-        return (_now() - datetime.fromisoformat(stamp)).total_seconds() / 60.0
+        return (_now() - _parse_utc(stamp)).total_seconds() / 60.0
     except Exception:
         return None
 
@@ -1599,7 +1631,7 @@ def is_leg_retryable(lease_rec: dict, now_dt: Optional[datetime] = None) -> bool
     if not next_retry_str:
         return True
     try:
-        next_retry = datetime.fromisoformat(next_retry_str)
+        next_retry = _parse_utc(next_retry_str)
         now = now_dt or _now()
         return now >= next_retry
     except Exception:
@@ -2619,7 +2651,7 @@ def evaluate_triggers(root: Path, *, fetch: bool = True) -> list:
     else:
         last = mine_local[-1].get("created_utc") or ""
         try:
-            age_h = (_now() - datetime.fromisoformat(last)).total_seconds() / 3600.0
+            age_h = (_now() - _parse_utc(last)).total_seconds() / 3600.0
             if age_h > budget:
                 fired.append({
                     "level": "warn",

@@ -157,7 +157,7 @@ def compute_claim_score(
     staleness = 0.0
     if created_str:
         try:
-            created_dt = datetime.fromisoformat(created_str)
+            created_dt = core._parse_utc(created_str)
             age_hours = (now - created_dt).total_seconds() / 3600.0
             if age_hours > 72.0 and not gm_priority:
                 staleness = 1.0
@@ -344,7 +344,7 @@ def calculate_token_efficiency_metrics(lifecycle: dict) -> Dict[str, Any]:
         if not stamp_str:
             return None
         try:
-            return datetime.fromisoformat(stamp_str)
+            return core._parse_utc(stamp_str)
         except Exception:
             return None
 
