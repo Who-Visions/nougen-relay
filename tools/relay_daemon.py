@@ -1603,6 +1603,10 @@ class RelayDaemon:
             # Parse ISO 8601 string
             clean_str = created_str.replace("Z", "+00:00")
             dt = datetime.datetime.fromisoformat(clean_str)
+            if dt.tzinfo is None:
+                # Offset-less stamps are UTC (gorelay reads them the same way).
+                # Left naive, the subtraction below raises and the lag reads 0.0.
+                dt = dt.replace(tzinfo=datetime.timezone.utc)
             now = datetime.datetime.now(datetime.timezone.utc)
             lag_sec = max(0.0, (now - dt).total_seconds())
             is_lagging = lag_sec >= self.lag_threshold_sec
