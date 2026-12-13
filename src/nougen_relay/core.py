@@ -1677,6 +1677,24 @@ def _open_legs(root: Path) -> list:
     return unique
 
 
+def _write_record_atomic(path: Path, rec: dict) -> None:
+    """Replace a handoff record in one step (temp file beside it + os.replace).
+
+    An in-place write_text truncates first, so a crash or Ctrl-C mid-write left
+    a half-written leg that every reader then skips as corrupt. The temp name
+    is dot-prefixed and not *.json, so no handoff glob ever picks it up.
+    """
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        # Same newline handling as the write_text that creates the record.
+        with open(tmp, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(rec, indent=2) + "\n")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def _touch_record(root: Path, handoff_id: Optional[str], mutate) -> Optional[dict]:
     """Apply `mutate` to a record on disk, newest open one if no id is given."""
     directory = handoff_dir(root)
@@ -1698,7 +1716,7 @@ def _touch_record(root: Path, handoff_id: Optional[str], mutate) -> Optional[dic
     except Exception:
         return None
     mutate(rec)
-    path.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+    _write_record_atomic(path, rec)
     rec["_file"] = path.name
     return rec
 
