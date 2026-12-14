@@ -141,6 +141,31 @@ def load_rules(root: Path) -> list:
     return [r for r in (rules or []) if isinstance(r, dict)]
 
 
+def _load_rules_for_update(root: Path) -> list:
+    """Strict read for read-modify-write callers.
+
+    load_rules() treats an unreadable file as "no rules" so react degrades to a
+    no-op; a mutator doing the same would save back only its own change and
+    wipe every hand-written rule. Here a file that exists but does not parse
+    is refused instead.
+    """
+    path = rules_path(root)
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(
+            f"{path} could not be read as JSON ({exc}); fix or move it before changing rules"
+        ) from exc
+    rules = data.get("rules") if isinstance(data, dict) else data
+    if rules is None:
+        return []
+    if not isinstance(rules, list):
+        raise ValueError(f"{path} has no rules list; fix or move it before changing rules")
+    return [r for r in rules if isinstance(r, dict)]
+
+
 def save_rules(root: Path, rules: list) -> Path:
     path = rules_path(root)
     _write_json(path, {"version": 1, "rules": rules})
@@ -180,14 +205,14 @@ def add_rule(
         # another box resolves that box's timeout instead of this one's.
         "timeout": int(timeout) if timeout else None,
     }
-    rules = [r for r in load_rules(root) if r.get("id") != rule_id]
+    rules = [r for r in _load_rules_for_update(root) if r.get("id") != rule_id]
     rules.append(rule)
     save_rules(root, rules)
     return rule
 
 
 def remove_rule(root: Path, rule_id: str) -> bool:
-    rules = load_rules(root)
+    rules = _load_rules_for_update(root)
     remaining = [r for r in rules if r.get("id") != rule_id]
     if len(remaining) == len(rules):
         return False
@@ -196,7 +221,7 @@ def remove_rule(root: Path, rule_id: str) -> bool:
 
 
 def set_enabled(root: Path, rule_id: str, enabled: bool) -> bool:
-    rules = load_rules(root)
+    rules = _load_rules_for_update(root)
     found = False
     for rule in rules:
         if rule.get("id") == rule_id:
@@ -422,7 +447,11 @@ def cmd_rules(args) -> int:
         if not args.id:
             print("❌ rules rm needs --id")
             return EXIT_USAGE
-        ok = remove_rule(root, args.id)
+        try:
+            ok = remove_rule(root, args.id)
+        except ValueError as exc:
+            print(f"❌ {exc}")
+            return EXIT_FAILURE
         print("✅ removed" if ok else f"ℹ️ no rule '{args.id}'")
         return EXIT_OK if ok else EXIT_FAILURE
 
@@ -430,7 +459,11 @@ def cmd_rules(args) -> int:
         if not args.id:
             print(f"❌ rules {args.action} needs --id")
             return EXIT_USAGE
-        ok = set_enabled(root, args.id, args.action == "enable")
+        try:
+            ok = set_enabled(root, args.id, args.action == "enable")
+        except ValueError as exc:
+            print(f"❌ {exc}")
+            return EXIT_FAILURE
         print(f"✅ {args.action}d" if ok else f"ℹ️ no rule '{args.id}'")
         return EXIT_OK if ok else EXIT_FAILURE
 
