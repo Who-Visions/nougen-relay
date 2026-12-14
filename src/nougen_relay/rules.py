@@ -122,8 +122,12 @@ def mode() -> str:
 
 
 def _read_json(path: Path, fallback):
+    # utf-8-sig: rules are operator-written, and Notepad or PowerShell 5.1
+    # (Set-Content -Encoding utf8) prefix a BOM that json.loads rejects. Read
+    # as utf-8, such a file fell back to "no rules", and the next `rules add`
+    # then saved only the new rule, wiping every hand-written one.
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return fallback
 
